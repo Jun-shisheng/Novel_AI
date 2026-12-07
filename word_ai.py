@@ -22,8 +22,14 @@ from ctypes import WINFUNCTYPE, byref, c_int, c_uint, sizeof, wintypes
 from pathlib import Path
 
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog
-from tkinter.scrolledtext import ScrolledText
+from tkinter import filedialog, messagebox
+
+try:
+    import customtkinter as ctk
+    _CTK_IMPORT_ERROR = None
+except Exception as _ctk_exc:  # pragma: no cover - 未安装时给出友好提示
+    ctk = None
+    _CTK_IMPORT_ERROR = _ctk_exc
 
 # ── 路径与常量 ────────────────────────────────────────────
 PROJECT_DIR = Path(__file__).parent
@@ -658,13 +664,13 @@ def do_rewrite() -> None:
         _status(f"读取选区失败：{exc}")
         return
 
-    style = simpledialog.askstring(
-        "改写风格",
-        "输入目标风格（例如：更简洁、更文艺、悬疑、幽默、古风、口语化）：",
-        initialvalue="更简洁",
-        parent=root,
+    style = _ui_ask_string(
+        "WordAI 改写风格",
+        "输入目标风格，或点击下方预设",
+        "更简洁",
+        ("更简洁", "更文艺", "悬疑", "幽默", "古风", "口语化"),
     )
-    if not style or not style.strip():
+    if not style:
         return
     style = style.strip()
 
@@ -883,13 +889,12 @@ def do_continue_length() -> None:
     if _continue_active:
         _status("续写已在进行中，请先按 Ctrl+Shift+Enter 停止")
         return
-    length = simpledialog.askinteger(
-        "按字数续写",
-        "本次续写目标字数（100 - 5000）：",
-        minvalue=100,
-        maxvalue=5000,
-        initialvalue=800,
-        parent=root,
+    length = _ui_ask_int(
+        "WordAI 按字数续写",
+        "本次续写目标字数（100 - 5000）",
+        800,
+        100,
+        5000,
     )
     if length:
         _start_continue(int(length))
@@ -1012,6 +1017,177 @@ def _apply_consistency_fix(op: dict, fixed_text: str) -> bool:
         return False
 
 
+# ── 现代 UI 组件 ─────────────────────────────────────────
+UI_PAD = 16
+UI_FONT = ("Microsoft YaHei UI", 13)
+UI_FONT_SMALL = ("Microsoft YaHei UI", 12)
+UI_FONT_TITLE = ("Microsoft YaHei UI", 18, "bold")
+UI_FONT_MONO = ("Consolas", 12)
+UI_MUTED = ("gray40", "gray60")
+UI_ACCENT = ("#2B579A", "#4A90D9")
+UI_ACCENT_HOVER = ("#1F4277", "#3A7BC8")
+UI_DANGER = ("#B91C1C", "#DC2626")
+UI_DANGER_HOVER = ("#991B1B", "#EF4444")
+
+
+def _ui_dialog(title: str, size: str, minsize: tuple[int, int] | None = None):
+    win = ctk.CTkToplevel(root)
+    win.title(title)
+    win.geometry(size)
+    win.minsize(*(minsize or (520, 380)))
+    win.bind("<Escape>", lambda _event: win.destroy())
+    win.after(10, lambda: _ui_center(win))
+    return win
+
+
+def _ui_center(win) -> None:
+    try:
+        win.update_idletasks()
+        width, height = win.winfo_width(), win.winfo_height()
+        x = max((win.winfo_screenwidth() - width) // 2, 0)
+        y = max((win.winfo_screenheight() - height) // 2, 0)
+        win.geometry(f"+{x}+{y}")
+    except Exception:
+        pass
+
+
+def _ui_header(parent, title: str, subtitle: str = ""):
+    box = ctk.CTkFrame(parent, fg_color="transparent")
+    box.pack(fill="x", padx=UI_PAD, pady=(UI_PAD, 10))
+    ctk.CTkLabel(box, text=title, font=UI_FONT_TITLE, anchor="w").pack(fill="x")
+    if subtitle:
+        ctk.CTkLabel(
+            box, text=subtitle, font=UI_FONT_SMALL, text_color=UI_MUTED, anchor="w"
+        ).pack(fill="x", pady=(3, 0))
+    return box
+
+
+def _ui_body(win):
+    body = ctk.CTkFrame(win, fg_color="transparent")
+    body.pack(fill="both", expand=True, padx=UI_PAD, pady=(0, 10))
+    return body
+
+
+def _ui_textbox(parent, mono: bool = False):
+    return ctk.CTkTextbox(
+        parent,
+        wrap="word",
+        corner_radius=12,
+        border_width=0,
+        font=UI_FONT_MONO if mono else UI_FONT,
+    )
+
+
+def _ui_bar(win):
+    bar = ctk.CTkFrame(win, fg_color="transparent")
+    bar.pack(fill="x", padx=UI_PAD, pady=(0, UI_PAD))
+    return bar
+
+
+def _ui_button(parent, text: str, command, *, width: int = 110, kind: str = "secondary"):
+    if kind == "primary":
+        style = dict(fg_color=UI_ACCENT, hover_color=UI_ACCENT_HOVER, text_color="white")
+    elif kind == "danger":
+        style = dict(fg_color=UI_DANGER, hover_color=UI_DANGER_HOVER, text_color="white")
+    else:
+        style = dict(
+            fg_color=("gray88", "gray26"),
+            hover_color=("gray82", "gray32"),
+            text_color=("gray10", "gray90"),
+        )
+    return ctk.CTkButton(
+        parent,
+        text=text,
+        command=command,
+        width=width,
+        height=34,
+        corner_radius=9,
+        font=UI_FONT_SMALL,
+        **style,
+    )
+
+
+def _ui_ask_string(
+    title: str, subtitle: str, initial: str = "", presets: tuple[str, ...] = ()
+) -> str | None:
+    result: dict = {"value": None}
+    win = _ui_dialog(title, "560x340", (500, 320))
+    _ui_header(win, title.replace("WordAI ", ""), subtitle)
+
+    body = _ui_body(win)
+    entry = ctk.CTkEntry(body, height=38, corner_radius=9, font=UI_FONT)
+    entry.pack(fill=tk.X)
+    if initial:
+        entry.insert(0, initial)
+    entry.select_range(0, tk.END)
+
+    if presets:
+        row = ctk.CTkFrame(body, fg_color="transparent")
+        row.pack(fill=tk.X, pady=(10, 0))
+
+        def use(value: str) -> None:
+            entry.delete(0, tk.END)
+            entry.insert(0, value)
+            entry.focus_set()
+
+        for name in presets:
+            _ui_button(row, name, lambda v=name: use(v), width=78).pack(
+                side=tk.LEFT, padx=(0, 6)
+            )
+
+    bar = _ui_bar(win)
+
+    def ok():
+        value = entry.get().strip()
+        if value:
+            result["value"] = value
+        win.destroy()
+
+    entry.bind("<Return>", lambda _event: ok())
+    _ui_button(bar, "确定", ok, width=96, kind="primary").pack(side=tk.LEFT, padx=(0, 8))
+    _ui_button(bar, "取消", win.destroy, width=88).pack(side=tk.LEFT)
+    win.after(50, entry.focus_set)
+    win.wait_window()
+    return result["value"]
+
+
+def _ui_ask_int(
+    title: str, subtitle: str, initial: int, minimum: int, maximum: int
+) -> int | None:
+    result: dict = {"value": None}
+    win = _ui_dialog(title, "520x320", (480, 300))
+    _ui_header(win, title.replace("WordAI ", ""), subtitle)
+
+    body = _ui_body(win)
+    entry = ctk.CTkEntry(body, height=38, corner_radius=9, font=UI_FONT)
+    entry.pack(fill=tk.X)
+    entry.insert(0, str(initial))
+    entry.select_range(0, tk.END)
+    hint = ctk.CTkLabel(body, text="", font=UI_FONT_SMALL, text_color=UI_DANGER, anchor="w")
+    hint.pack(fill=tk.X, pady=(6, 0))
+
+    bar = _ui_bar(win)
+
+    def ok():
+        try:
+            value = int(entry.get().strip())
+        except ValueError:
+            hint.configure(text="请输入整数")
+            return
+        if not minimum <= value <= maximum:
+            hint.configure(text=f"请输入 {minimum} - {maximum} 之间的整数")
+            return
+        result["value"] = value
+        win.destroy()
+
+    entry.bind("<Return>", lambda _event: ok())
+    _ui_button(bar, "确定", ok, width=96, kind="primary").pack(side=tk.LEFT, padx=(0, 8))
+    _ui_button(bar, "取消", win.destroy, width=88).pack(side=tk.LEFT)
+    win.after(50, entry.focus_set)
+    win.wait_window()
+    return result["value"]
+
+
 def do_show_consistency() -> None:
     op = _last_consistency
     if not op:
@@ -1019,11 +1195,7 @@ def do_show_consistency() -> None:
         return
 
     issues = op.get("issues") or []
-    lines = [
-        "【连贯性检查】",
-        f"动作：{op.get('action') or 'AI 生成'}    发现 {len(issues)} 处可能矛盾",
-        "",
-    ]
+    lines: list[str] = []
     for index, issue in enumerate(issues, 1):
         if isinstance(issue, dict):
             issue_type = issue.get("type") or "问题"
@@ -1039,16 +1211,15 @@ def do_show_consistency() -> None:
         lines.extend(["", "修改建议：", suggestion])
     lines.extend(["", "AI 生成文本：", op.get("text") or ""])
 
-    win = tk.Toplevel(root)
-    win.title("WordAI 连贯性检查")
-    win.geometry("820x640")
-    text = ScrolledText(win, wrap="word", font=("Microsoft YaHei UI", 10))
-    text.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+    action = op.get("action") or "AI 生成"
+    win = _ui_dialog("WordAI 连贯性检查", "860x660")
+    _ui_header(win, "连贯性检查", f"动作：{action} · 发现 {len(issues)} 处可能矛盾")
+    body = _ui_body(win)
+    text = _ui_textbox(body)
+    text.pack(fill=tk.BOTH, expand=True)
     text.insert("1.0", "\n".join(lines))
 
-    bar = tk.Frame(win)
-    bar.pack(fill=tk.X, padx=8, pady=(0, 8))
-    fix_btn = tk.Button(bar, text="AI 修正并替换", width=16)
+    bar = _ui_bar(win)
 
     def copy_all():
         root.clipboard_clear()
@@ -1087,23 +1258,23 @@ def do_show_consistency() -> None:
             err,
         )
 
-    fix_btn.configure(command=fix)
-    fix_btn.pack(side=tk.LEFT, padx=(0, 6))
-    tk.Button(bar, text="复制", width=10, command=copy_all).pack(side=tk.LEFT, padx=(0, 6))
-    tk.Button(bar, text="关闭", width=10, command=win.destroy).pack(side=tk.RIGHT)
+    fix_btn = _ui_button(bar, "AI 修正并替换", fix, width=130, kind="primary")
+    fix_btn.pack(side=tk.LEFT, padx=(0, 8))
+    _ui_button(bar, "复制", copy_all, width=90).pack(side=tk.LEFT, padx=(0, 8))
+    _ui_button(bar, "关闭", win.destroy, width=90).pack(side=tk.RIGHT)
 
 
 def _show_memory_dialog(doc_path: str, content: str) -> None:
-    win = tk.Toplevel(root)
-    win.title("WordAI 故事记忆")
-    win.geometry("820x660")
-    text = ScrolledText(win, wrap="word", font=("Microsoft YaHei UI", 10))
-    text.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+    win = _ui_dialog("WordAI 故事记忆", "860x680")
+    doc_name = Path(doc_path).name or doc_path
+    _ui_header(win, "故事记忆", f"文档：{doc_name}")
+    body = _ui_body(win)
+    text = _ui_textbox(body)
+    text.pack(fill=tk.BOTH, expand=True)
     text.insert("1.0", content)
 
-    bar = tk.Frame(win)
-    bar.pack(fill=tk.X, padx=8, pady=(0, 8))
-    rebuild_btn = tk.Button(bar, text="重建检索索引", width=14)
+    bar = _ui_bar(win)
+    rebuild_btn = _ui_button(bar, "重建检索索引", None, width=130, kind="primary")
 
     def copy_all():
         root.clipboard_clear()
@@ -1135,9 +1306,9 @@ def _show_memory_dialog(doc_path: str, content: str) -> None:
         )
 
     rebuild_btn.configure(command=rebuild)
-    rebuild_btn.pack(side=tk.LEFT, padx=(0, 6))
-    tk.Button(bar, text="复制", width=10, command=copy_all).pack(side=tk.LEFT, padx=(0, 6))
-    tk.Button(bar, text="关闭", width=10, command=win.destroy).pack(side=tk.RIGHT)
+    rebuild_btn.pack(side=tk.LEFT, padx=(0, 8))
+    _ui_button(bar, "复制", copy_all, width=90).pack(side=tk.LEFT, padx=(0, 8))
+    _ui_button(bar, "关闭", win.destroy, width=90).pack(side=tk.RIGHT)
 
 
 def do_show_memory() -> None:
@@ -1146,7 +1317,7 @@ def do_show_memory() -> None:
     def ok(memory):
         state = (memory or {}).get("story_state") or {}
         chapters = (memory or {}).get("chapters") or []
-        lines = ["【故事记忆】", f"文档：{doc_path}", "", "■ 当前故事状态"]
+        lines = ["■ 当前故事状态"]
         if state:
             lines.append(json.dumps(state, ensure_ascii=False, indent=2))
         else:
@@ -1225,29 +1396,28 @@ def do_generate_summary() -> None:
 
 # ── 章节大纲 / 角色卡 ────────────────────────────────────
 def _show_text_dialog(title: str, content: str, insert_callback=None) -> None:
-    win = tk.Toplevel(root)
-    win.title(title)
-    win.geometry("760x580")
-    frame = tk.Frame(win)
-    frame.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
-    text = ScrolledText(frame, wrap="word", font=("Microsoft YaHei UI", 10))
+    win = _ui_dialog(title, "800x620")
+    _ui_header(win, title.replace("WordAI ", ""))
+    body = _ui_body(win)
+    text = _ui_textbox(body)
     text.pack(fill=tk.BOTH, expand=True)
     text.insert("1.0", content)
 
-    bar = tk.Frame(win)
-    bar.pack(fill=tk.X, padx=8, pady=(0, 8))
+    bar = _ui_bar(win)
 
     def copy_all():
         root.clipboard_clear()
         root.clipboard_append(text.get("1.0", tk.END).rstrip("\n"))
         _status("已复制到剪贴板")
 
-    tk.Button(bar, text="复制", width=10, command=copy_all).pack(side=tk.LEFT, padx=(0, 6))
+    _ui_button(bar, "复制", copy_all, width=90).pack(side=tk.LEFT, padx=(0, 8))
     if insert_callback is not None:
         def do_insert():
             insert_callback(text.get("1.0", tk.END).rstrip("\n"))
-        tk.Button(bar, text="插入到文末", width=12, command=do_insert).pack(side=tk.LEFT, padx=(0, 6))
-    tk.Button(bar, text="关闭", width=10, command=win.destroy).pack(side=tk.RIGHT)
+        _ui_button(bar, "插入到文末", do_insert, width=110, kind="primary").pack(
+            side=tk.LEFT, padx=(0, 8)
+        )
+    _ui_button(bar, "关闭", win.destroy, width=90).pack(side=tk.RIGHT)
 
 
 def do_outline() -> None:
@@ -1388,15 +1558,13 @@ def _render_character_cards(cards: dict) -> str:
 
 
 def _show_character_dialog(cards: dict, doc_path: str) -> None:
-    win = tk.Toplevel(root)
-    win.title("WordAI 角色卡")
-    win.geometry("780x640")
+    win = _ui_dialog("WordAI 角色卡", "820x680")
+    _ui_header(win, "角色卡", "主角 · 人物关系 · 后续发展")
+    body = _ui_body(win)
+    text = _ui_textbox(body)
+    text.pack(fill=tk.BOTH, expand=True)
 
-    text = ScrolledText(win, wrap="word", font=("Microsoft YaHei UI", 10))
-    text.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
-
-    bar = tk.Frame(win)
-    bar.pack(fill=tk.X, padx=8, pady=(0, 8))
+    bar = _ui_bar(win)
 
     state = {"cards": dict(cards) if isinstance(cards, dict) else {}, "generated": False, "busy": False}
 
@@ -1406,8 +1574,8 @@ def _show_character_dialog(cards: dict, doc_path: str) -> None:
 
     render()
 
-    enhance_btn = tk.Button(bar, text="AI 完善角色卡", width=16)
-    save_btn = tk.Button(bar, text="保存到概要", width=12)
+    enhance_btn = _ui_button(bar, "AI 完善角色卡", None, width=140, kind="primary")
+    save_btn = _ui_button(bar, "保存到概要", None, width=110)
 
     def enhance():
         if state["busy"]:
@@ -1473,10 +1641,10 @@ def _show_character_dialog(cards: dict, doc_path: str) -> None:
 
     enhance_btn.configure(command=enhance)
     save_btn.configure(command=save)
-    enhance_btn.pack(side=tk.LEFT, padx=(0, 6))
-    save_btn.pack(side=tk.LEFT, padx=(0, 6))
-    tk.Button(bar, text="复制", width=10, command=copy_all).pack(side=tk.LEFT, padx=(0, 6))
-    tk.Button(bar, text="关闭", width=10, command=win.destroy).pack(side=tk.RIGHT)
+    enhance_btn.pack(side=tk.LEFT, padx=(0, 8))
+    save_btn.pack(side=tk.LEFT, padx=(0, 8))
+    _ui_button(bar, "复制", copy_all, width=90).pack(side=tk.LEFT, padx=(0, 8))
+    _ui_button(bar, "关闭", win.destroy, width=90).pack(side=tk.RIGHT)
 
 
 def do_character_cards() -> None:
@@ -1490,36 +1658,37 @@ def do_character_cards() -> None:
 # ── 作品库（概要管理） ───────────────────────────────────
 def do_summary_manager() -> None:
     global _manager_refresh
-    win = tk.Toplevel(root)
-    win.title("WordAI 作品库")
-    win.geometry("940x640")
+    win = _ui_dialog("WordAI 作品库", "1000x680")
+    _ui_header(win, "作品库", "查看、编辑、导入导出各文档概要")
 
-    top = tk.Frame(win)
-    top.pack(fill=tk.X, padx=8, pady=(8, 4))
     status_var = tk.StringVar(value="选择左侧作品查看概要")
-    tk.Label(top, textvariable=status_var, anchor="w").pack(side=tk.LEFT, fill=tk.X, expand=True)
+    ctk.CTkLabel(
+        win, textvariable=status_var, font=UI_FONT_SMALL, text_color=UI_MUTED, anchor="w"
+    ).pack(fill=tk.X, padx=UI_PAD, pady=(0, 8))
 
-    body = tk.Frame(win)
-    body.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
+    body = ctk.CTkFrame(win, fg_color="transparent")
+    body.pack(fill=tk.BOTH, expand=True, padx=UI_PAD, pady=(0, 10))
+    body.grid_columnconfigure(1, weight=1)
+    body.grid_rowconfigure(0, weight=1)
 
-    left = tk.Frame(body)
-    left.pack(side=tk.LEFT, fill=tk.Y)
-    listbox = tk.Listbox(left, width=46, exportselection=False)
-    list_scroll = tk.Scrollbar(left, orient=tk.VERTICAL, command=listbox.yview)
-    listbox.configure(yscrollcommand=list_scroll.set)
-    listbox.pack(side=tk.LEFT, fill=tk.Y)
-    list_scroll.pack(side=tk.LEFT, fill=tk.Y)
+    left = ctk.CTkFrame(body, width=300, corner_radius=12, fg_color=("gray95", "gray16"))
+    left.grid(row=0, column=0, sticky="nsw", padx=(0, 10))
+    left.grid_propagate(False)
 
-    right = tk.Frame(body)
-    right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(8, 0))
-    editor = ScrolledText(right, wrap="word", font=("Consolas", 10))
+    list_frame = ctk.CTkScrollableFrame(left, width=280, fg_color="transparent")
+    list_frame.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
+
+    right = ctk.CTkFrame(body, fg_color="transparent")
+    right.grid(row=0, column=1, sticky="nsew")
+    editor = _ui_textbox(right, mono=True)
     editor.pack(fill=tk.BOTH, expand=True)
 
-    buttons = tk.Frame(win)
-    buttons.pack(fill=tk.X, padx=8, pady=(4, 8))
+    buttons = ctk.CTkFrame(win, fg_color="transparent")
+    buttons.pack(fill=tk.X, padx=UI_PAD, pady=(0, UI_PAD))
 
     items: list[dict] = []
-    current: dict = {"doc_path": None}
+    current: dict = {"doc_path": None, "index": None}
+    rows: list[dict] = []
 
     def safe_refresh():
         try:
@@ -1528,11 +1697,45 @@ def do_summary_manager() -> None:
             pass
 
     def selected_item():
-        selection = listbox.curselection()
-        if not selection:
+        index = current.get("index")
+        if index is None or not (0 <= index < len(items)):
             return None
-        index = int(selection[0])
-        return items[index] if 0 <= index < len(items) else None
+        return items[index]
+
+    def highlight():
+        for row_index, row in enumerate(rows):
+            selected = row_index == current.get("index")
+            row["widget"].configure(
+                fg_color=UI_ACCENT if selected else "transparent",
+                text_color="white" if selected else ("gray10", "gray90"),
+            )
+
+    def select_index(index: int) -> None:
+        if not (0 <= index < len(items)):
+            return
+        current["index"] = index
+        highlight()
+        show_item()
+
+    def make_row(index: int, item: dict) -> None:
+        title = str(item.get("title") or "未命名")
+        main = str(item.get("main_character") or "")
+        meta = " · ".join(part for part in (main, f"{item.get('summarized_end', 0)} 字") if part)
+        text = f"{title}    {meta}"
+        button = ctk.CTkButton(
+            list_frame,
+            text=text,
+            anchor="w",
+            height=38,
+            corner_radius=9,
+            font=UI_FONT_SMALL,
+            fg_color="transparent",
+            hover_color=("gray88", "gray24"),
+            text_color=("gray10", "gray90"),
+            command=lambda i=index: select_index(i),
+        )
+        button.pack(fill=tk.X, padx=4, pady=3)
+        rows.append({"widget": button})
 
     def show_item(event=None):
         item = selected_item()
@@ -1556,18 +1759,17 @@ def do_summary_manager() -> None:
     def refresh():
         def ok(result):
             items[:] = (result or {}).get("items") or []
-            listbox.delete(0, tk.END)
-            for item in items:
-                main = item.get("main_character") or ""
-                extra = f" / {main}" if main else ""
-                listbox.insert(
-                    tk.END,
-                    f"{item.get('title', '')}{extra}  [{item.get('summarized_end', 0)}字]",
-                )
+            for row in rows:
+                row["widget"].destroy()
+            rows.clear()
+            for index, item in enumerate(items):
+                make_row(index, item)
             if items:
-                listbox.selection_set(0)
+                current["index"] = 0
+                highlight()
                 show_item()
             else:
+                current["index"] = None
                 editor.delete("1.0", tk.END)
                 status_var.set("作品库为空。生成概要后会自动出现在这里。")
 
@@ -1731,19 +1933,23 @@ def do_summary_manager() -> None:
             _report_error,
         )
 
-    listbox.bind("<<ListboxSelect>>", show_item)
-    tk.Button(buttons, text="刷新", width=10, command=refresh).pack(side=tk.LEFT, padx=(0, 6))
-    tk.Button(buttons, text="保存修改", width=10, command=do_save).pack(side=tk.LEFT, padx=(0, 6))
-    tk.Button(buttons, text="导出", width=10, command=do_export).pack(side=tk.LEFT, padx=(0, 6))
-    tk.Button(buttons, text="导入", width=10, command=do_import).pack(side=tk.LEFT, padx=(0, 6))
-    tk.Button(buttons, text="删除", width=10, command=do_delete).pack(side=tk.LEFT, padx=(0, 6))
-    tk.Button(buttons, text="关闭", width=10, command=win.destroy).pack(side=tk.RIGHT)
+    _ui_button(buttons, "刷新", refresh, width=90).pack(side=tk.LEFT, padx=(0, 8))
+    _ui_button(buttons, "保存修改", do_save, width=100, kind="primary").pack(
+        side=tk.LEFT, padx=(0, 8)
+    )
+    _ui_button(buttons, "导出", do_export, width=90).pack(side=tk.LEFT, padx=(0, 8))
+    _ui_button(buttons, "导入", do_import, width=90).pack(side=tk.LEFT, padx=(0, 8))
+    _ui_button(buttons, "删除", do_delete, width=90, kind="danger").pack(
+        side=tk.LEFT, padx=(0, 8)
+    )
+    _ui_button(buttons, "关闭", win.destroy, width=90).pack(side=tk.RIGHT)
 
     def on_close():
         global _manager_refresh
         _manager_refresh = None
         win.destroy()
 
+    win.bind("<Escape>", lambda _event: on_close())
     win.protocol("WM_DELETE_WINDOW", on_close)
     _manager_refresh = safe_refresh
     refresh()
@@ -1870,18 +2076,43 @@ def _auto_timer() -> None:
 # ── 配置类快捷操作 ───────────────────────────────────────
 def do_set_api_key() -> None:
     current_key = str(_settings.get("api_key") or "")
-    key = simpledialog.askstring(
-        "设置 API Key",
-        "请输入 DeepSeek API Key：",
-        initialvalue=current_key,
+    win = _ui_dialog("WordAI 设置 API Key", "520x300", (480, 280))
+    _ui_header(win, "设置 API Key", "密钥仅加密保存在本地 config/settings.json")
+
+    body = _ui_body(win)
+    entry = ctk.CTkEntry(
+        body,
+        height=38,
+        corner_radius=9,
         show="*",
-        parent=root,
+        font=UI_FONT,
+        placeholder_text="sk-...",
     )
-    if key is None:
-        return
-    cfg = _current_config()
-    cfg["api_key"] = key.strip()
-    _save_settings(cfg, on_success=lambda: _status("API Key 已保存"))
+    entry.pack(fill=tk.X)
+    if current_key:
+        entry.insert(0, current_key)
+    ctk.CTkLabel(
+        body,
+        text="获取地址：platform.deepseek.com → API Keys",
+        font=UI_FONT_SMALL,
+        text_color=UI_MUTED,
+        anchor="w",
+    ).pack(fill=tk.X, pady=(8, 0))
+
+    bar = _ui_bar(win)
+
+    def save():
+        key = entry.get().strip()
+        win.destroy()
+        cfg = _current_config()
+        cfg["api_key"] = key
+        _save_settings(cfg, on_success=lambda: _status("API Key 已保存"))
+
+    entry.bind("<Return>", lambda _event: save())
+    _ui_button(bar, "保存", save, width=100, kind="primary").pack(side=tk.LEFT, padx=(0, 8))
+    _ui_button(bar, "取消", win.destroy, width=90).pack(side=tk.LEFT)
+    win.after(50, entry.focus_set)
+    win.wait_window()
 
 
 def do_toggle_auto_summary() -> None:
@@ -2188,6 +2419,14 @@ def on_close() -> None:
 def main() -> None:
     global word_app, root, backend_proc
 
+    if ctk is None:
+        _fatal(
+            "缺少界面组件 customtkinter，无法显示窗口。\n\n"
+            "请重新运行「安装.bat」，或执行：\n"
+            "backend\\venv\\Scripts\\pip install customtkinter\n\n"
+            f"{_CTK_IMPORT_ERROR}"
+        )
+
     log.info("WordAI %s 启动", APP_VERSION)
     backend_proc = start_backend()
 
@@ -2200,7 +2439,9 @@ def main() -> None:
         word_app.Visible = True
         log.info("已启动 Word")
 
-    root = tk.Tk()
+    ctk.set_appearance_mode("system")
+    ctk.set_default_color_theme("blue")
+    root = ctk.CTk()
     root.withdraw()
     root.title(APP_TITLE)
 

@@ -7,3 +7,4 @@ cryptography==44.0.0
 aiosqlite==0.20.0
 pydantic==2.10.4
 pywin32==308
+customtkinter==5.2.2
