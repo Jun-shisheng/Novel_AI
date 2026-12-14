@@ -12,7 +12,7 @@ def _get_client(timeout: float = 120.0) -> tuple[str, str, httpx.AsyncClient]:
     cfg = load_config()
     api_key = str(cfg.get("api_key") or "").strip()
     if not api_key:
-        raise ValueError("未配置 DeepSeek API Key，请在 Word 中按 Ctrl+Alt+K 设置")
+        raise ValueError("未配置 DeepSeek API Key，请打开「更多 → 设置 API Key」。")
     base_url = str(cfg.get("api_base_url") or "https://api.deepseek.com/v1").rstrip("/")
     model = str(cfg.get("model") or "deepseek-chat")
     client = httpx.AsyncClient(

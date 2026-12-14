@@ -32,10 +32,12 @@ from summary_manager import (
 )
 import memory_manager
 from cancel_manager import cancel_manager
+from studio import router as studio_router
 from version import __version__
 
 app = FastAPI(title="Word AI Writing Assistant", version=__version__)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+app.include_router(studio_router)
 
 
 def _upstream_error(exc: Exception) -> str:

@@ -61,7 +61,7 @@ echo ===================================
 echo   Setup complete!
 echo.
 echo   To start: double-click start.bat (console) or 启动.bat (windowless).
-echo   On first launch you will be asked for a DeepSeek API key.
+echo   On first launch, set your DeepSeek API key in the writing panel's More menu.
 echo   Press Ctrl+Alt+H in Word for all hotkeys.
 echo ===================================
 pause

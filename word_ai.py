@@ -1,6 +1,6 @@
 """Word AI 写作助手 — 启动器.
 
-双击「启动.bat」即可使用。
+双击「启动.bat」打开悬浮写作台，Ctrl+Alt+空格收起或恢复。
 Ctrl+Shift+E 润色，Ctrl+Shift+Enter 续写启停，Ctrl+Shift+G 生成概要，
 Ctrl+Alt+H 查看全部快捷键。
 """
@@ -19,10 +19,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from ctypes import WINFUNCTYPE, byref, c_int, c_uint, sizeof, wintypes
+from functools import partial
 from pathlib import Path
 
 import tkinter as tk
 from tkinter import filedialog, messagebox
+
+from studio_word import document_revision
 
 try:
     import customtkinter as ctk
@@ -82,6 +85,7 @@ except Exception as exc:  # pragma: no cover
 APP_TITLE = "WordAI"
 word_app = None
 root: tk.Tk | None = None
+writing_panel = None
 backend_proc: subprocess.Popen | None = None
 _backend_reused = False
 
@@ -123,6 +127,8 @@ class ApiError(Exception):
 def _status(message: str) -> None:
     text = f"WordAI: {message}"
     log.info(text)
+    if writing_panel is not None and not writing_panel.jobs.active:
+        writing_panel.set_status(message)
     try:
         if word_app is not None:
             word_app.StatusBar = text[:255]
@@ -194,7 +200,7 @@ def _report_error(exc) -> None:
     message = _describe_error(exc)
     log.warning("操作失败: %s", message)
     if "API Key" in message or "未配置" in message or "401" in message:
-        _status("API Key 无效或未配置，请按 Ctrl+Alt+K 设置")
+        _status("API Key 无效或未配置，请打开「更多 → 设置 API Key」。")
     else:
         _status(f"失败：{message[:120]}")
 
@@ -358,7 +364,7 @@ def start_backend() -> subprocess.Popen | None:
             return None
         _fatal(
             "检测到旧版本的后台服务仍在运行（版本 %s，当前 %s）。\n\n"
-            "请先在任务管理器中结束残留的 python.exe，或重启电脑后再启动。"
+            "请按 Ctrl+Alt+Q 退出旧版 WordAI 后重新启动。"
             % (version or "未知", APP_VERSION)
         )
 
@@ -474,10 +480,18 @@ def _end_undo() -> None:
         _undo_open = False
 
 
-def _record_op(doc_path: str, start: int, end: int, original: str, new_text: str, label: str) -> None:
+def _record_op(doc_path: str, start: int, end: int, original: str, new_text: str, label: str, *, document) -> None:
     global _last_ai_op
+    # 此时已经完成 Word 写入。无法保留安全的撤销记录时不能让调用方重复插入。
+    try:
+        revision = document_revision(document)
+    except Exception:
+        _last_ai_op = None
+        log.warning("无法读取写入后的文档版本，请使用 Word 自带撤销", exc_info=True)
+        return
     _last_ai_op = {
         "doc_path": doc_path,
+        "revision": revision,
         "start": int(start),
         "end": int(end),
         "original": original,
@@ -486,24 +500,28 @@ def _record_op(doc_path: str, start: int, end: int, original: str, new_text: str
     }
 
 
-def _apply_to_range(rng, original: str, new_text: str, label: str) -> bool:
+def _apply_to_range(rng, original: str, new_text: str, label: str, *, preserve_spacing=False) -> bool:
     """把 rng 的内容替换成 new_text；选区内容变化时拒绝写入。"""
     try:
-        if _canon(rng.Text) != _canon(original):
+        if _canon(rng.Text or "") != _canon(original):
             _status("选区内容已变化，已取消本次修改")
             return False
-        doc_path = _doc_key(rng.Document)
+        document = rng.Document
+        doc_path = _doc_key(document)
         start = int(rng.Start)
-        word_text = _to_word(new_text)
+        if preserve_spacing:
+            word_text = new_text.replace("\r\n", "\n").replace("\n", "\r")
+        else:
+            word_text = _to_word(new_text)
         _begin_undo(label)
         try:
             rng.Text = word_text
         finally:
             _end_undo()
         end = int(rng.End)
-        if end < start:
-            end = start + len(word_text)
-        _record_op(doc_path, start, end, str(original), word_text, label)
+        if end <= start and word_text:
+            end = start + len(word_text.encode("utf-16-le")) // 2
+        _record_op(doc_path, start, end, str(original), word_text, label, document=document)
         return True
     except Exception as exc:
         log.exception("写入 Word 失败")
@@ -585,7 +603,7 @@ def ensure_api_key() -> None:
     if str(_settings.get("api_key") or "").strip():
         return
     log.warning("尚未配置 API Key，AI 功能不可用；按 Ctrl+Alt+K 设置")
-    _status("尚未配置 API Key，按 Ctrl+Alt+K 设置")
+    _status("尚未配置 API Key，请打开「更多 → 设置 API Key」。")
 
 
 # ── 润色 / 改写 ──────────────────────────────────────────
@@ -773,6 +791,7 @@ def _finish_continue() -> None:
             "",
             generated,
             "续写",
+            document=state["rng"].Document,
         )
         _remember_variation(
             state.get("variation_key", ""),
@@ -957,6 +976,9 @@ def _drain_stream() -> None:
 # ── 撤销 ─────────────────────────────────────────────────
 def do_undo_last() -> None:
     global _last_ai_op
+    if _continue_state is not None or _undo_open:
+        _status("请先停止流式续写或等待本次写入结束，再撤销。")
+        return
     op = _last_ai_op
     if not op:
         _status("没有可撤销的 AI 修改")
@@ -966,8 +988,11 @@ def do_undo_last() -> None:
         if _doc_key(doc) != op["doc_path"]:
             _status("当前文档与上次 AI 修改的文档不同，无法撤销")
             return
+        if document_revision(doc) != op["revision"]:
+            _status("文档已重新打开或正文已改动，已取消自动撤销。")
+            return
         rng = doc.Range(op["start"], op["end"])
-        if _canon(rng.Text) != _canon(op["new_text"]):
+        if str(rng.Text or "") != op["new_text"]:
             _status("无法自动撤销：该段内容已被修改（可尝试 Ctrl+Z）")
             return
         _begin_undo("撤销")
@@ -1009,6 +1034,7 @@ def _apply_consistency_fix(op: dict, fixed_text: str) -> bool:
         _record_op(
             op["doc_path"], int(op["start"]), int(rng.End),
             str(op["text"]), word_text, "连贯性修正",
+            document=doc,
         )
         return True
     except Exception as exc:
@@ -1032,6 +1058,8 @@ UI_DANGER_HOVER = ("#991B1B", "#EF4444")
 
 def _ui_dialog(title: str, size: str, minsize: tuple[int, int] | None = None):
     win = ctk.CTkToplevel(root)
+    if root.state() == "normal":
+        win.transient(root)
     win.title(title)
     win.geometry(size)
     win.minsize(*(minsize or (520, 380)))
@@ -1472,7 +1500,7 @@ def insert_outline(outline: str) -> None:
         finally:
             _end_undo()
         end = int(doc.Content.End)
-        _record_op(_doc_key(doc), start, end, "", payload, "插入大纲")
+        _record_op(_doc_key(doc), start, end, "", payload, "插入大纲", document=doc)
         _status("大纲已插入到文末")
     except Exception as exc:
         log.exception("插入大纲失败")
@@ -2141,6 +2169,7 @@ def show_help() -> None:
     content = (
         "WordAI 快捷键\n"
         "────────────────────────────\n"
+        "Ctrl+Alt+空格       收起 / 打开悬浮写作台\n"
         "Ctrl+Shift+E        润色选中文本\n"
         "Ctrl+Shift+Enter    续写 / 停止\n"
         "Ctrl+Shift+G        分析全文生成概要\n"
@@ -2190,6 +2219,7 @@ HOTKEY_QUIT = 12
 HOTKEY_APIKEY = 13
 HOTKEY_CONSISTENCY = 14
 HOTKEY_MEMORY = 15
+HOTKEY_PANEL = 16
 
 MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
@@ -2200,7 +2230,7 @@ HWND_MESSAGE = -3
 VK: dict[str, int] = {
     "E": 0x45, "RETURN": 0x0D, "G": 0x47, "R": 0x52, "O": 0x4F,
     "C": 0x43, "L": 0x4C, "P": 0x50, "Z": 0x5A, "M": 0x4D, "U": 0x55,
-    "H": 0x48, "Q": 0x51, "K": 0x4B, "V": 0x56, "N": 0x4E,
+    "H": 0x48, "Q": 0x51, "K": 0x4B, "V": 0x56, "N": 0x4E, "SPACE": 0x20,
 }
 
 WNDPROC = WINFUNCTYPE(
@@ -2269,6 +2299,7 @@ _failed_hotkeys: list[str] = []
 
 # (id, 修饰键, 虚拟键, 说明)
 _HOTKEY_SPECS = [
+    (HOTKEY_PANEL, MOD_CONTROL | MOD_ALT, VK["SPACE"], "Ctrl+Alt+空格 写作台"),
     (HOTKEY_POLISH, MOD_CONTROL | MOD_SHIFT, VK["E"], "Ctrl+Shift+E 润色"),
     (HOTKEY_CONTINUE, MOD_CONTROL | MOD_SHIFT, VK["RETURN"], "Ctrl+Shift+Enter 续写/停止"),
     (HOTKEY_SUMMARY, MOD_CONTROL | MOD_SHIFT, VK["G"], "Ctrl+Shift+G 生成概要"),
@@ -2334,6 +2365,7 @@ def unregister_hotkeys() -> None:
 
 # ── 主线程调度 ───────────────────────────────────────────
 _ACTIONS = {
+    HOTKEY_PANEL: lambda: writing_panel.toggle(),
     HOTKEY_POLISH: do_polish,
     HOTKEY_CONTINUE: do_continue_toggle,
     HOTKEY_SUMMARY: do_generate_summary,
@@ -2399,6 +2431,8 @@ def _process_actions() -> None:
 # ── 退出 ─────────────────────────────────────────────────
 def on_close() -> None:
     global _continue_active, backend_proc
+    if writing_panel is not None:
+        writing_panel.jobs.cancel()
     _continue_active = False
     try:
         api_post("/api/stop", {}, timeout=3)
@@ -2416,8 +2450,33 @@ def on_close() -> None:
 
 
 # ── 启动 ─────────────────────────────────────────────────
+def _create_writing_panel():
+    from writing_panel import WritingPanel
+
+    tools = {
+        "撤销": do_undo_last,
+        "故事记忆": do_show_memory,
+        "查看本次引用的前文": lambda: writing_panel.show_sources(),
+        "生成全文概要": do_generate_summary,
+        "章节大纲": do_outline,
+        "角色卡": do_character_cards,
+        "作品库": do_summary_manager,
+        "切换自动概要更新": do_toggle_auto_summary,
+        "上次连贯性检查": do_show_consistency,
+        "直接写入 Word / 停止流式续写": do_continue_toggle,
+        "设置 API Key": do_set_api_key,
+        "快捷键帮助": show_help,
+        "退出 WordAI": on_close,
+    }
+    return WritingPanel(
+        root, word_app, post=api_post, submit=submit_job,
+        apply_text=partial(_apply_to_range, preserve_spacing=True),
+        tools=tools, settings=lambda: _settings, streaming=lambda: _continue_state is not None,
+    )
+
+
 def main() -> None:
-    global word_app, root, backend_proc
+    global word_app, root, backend_proc, writing_panel
 
     if ctk is None:
         _fatal(
@@ -2442,10 +2501,11 @@ def main() -> None:
     ctk.set_appearance_mode("system")
     ctk.set_default_color_theme("blue")
     root = ctk.CTk()
-    root.withdraw()
     root.title(APP_TITLE)
 
     load_settings()
+    writing_panel = _create_writing_panel()
+    root.protocol("WM_DELETE_WINDOW", on_close)
     ensure_api_key()
     init_hotkeys()
 
@@ -2453,10 +2513,7 @@ def main() -> None:
     root.after(15000, _auto_timer)
 
     try:
-        word_app.StatusBar = (
-            "WordAI: 就绪  Ctrl+Shift+E 润色 / Ctrl+Shift+Enter 续写 / "
-            "Ctrl+Shift+G 概要 / Ctrl+Alt+H 帮助"
-        )
+        word_app.StatusBar = "WordAI: 写作台已就绪  Ctrl+Alt+空格 收起或恢复"
     except Exception:
         pass
 

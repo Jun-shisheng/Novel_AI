@@ -10,6 +10,8 @@ if not exist "backend\venv\Scripts\python.exe" (
 
 echo Starting WordAI...
 echo.
+echo   Use the floating writing panel to preview drafts before inserting.
+echo   Ctrl+Alt+Space     = Minimize / restore the writing panel
 echo   Ctrl+Shift+E       = Polish selected text
 echo   Ctrl+Shift+Enter   = Continue / Stop
 echo   Ctrl+Shift+G       = Generate summary from full document

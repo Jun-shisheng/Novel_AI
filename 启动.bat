@@ -17,14 +17,10 @@ echo WordAI 启动中...
 start "" "%~dp0backend\venv\Scripts\pythonw.exe" "%~dp0word_ai.py"
 
 echo.
-echo 已启动！切换到 Word 即可使用：
-echo   Ctrl+Shift+E      润色选中文本
-echo   Ctrl+Shift+Enter  续写 / 停止
-echo   Ctrl+Shift+G      生成全文概要
-echo   Ctrl+Alt+N        故事记忆（状态/章节/检索索引）
-echo   Ctrl+Alt+V        查看连贯性检查结果
-echo   Ctrl+Alt+H        查看全部快捷键
-echo   Ctrl+Alt+Q        退出 WordAI
+echo 正在打开悬浮写作台，打开 Word 稿件后即可使用。
+echo   在写作台选择走向、编辑候选稿，确认采纳后再写入 Word。
+echo   Ctrl+Alt+空格    收起或恢复写作台
+echo   Ctrl+Alt+Q       退出 WordAI
 echo.
 echo 启动失败时会弹出提示，详细日志见 logs\word_ai.log
 timeout /t 3 >nul

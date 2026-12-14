@@ -64,7 +64,7 @@ echo ===================================
 echo   安装完成！
 echo.
 echo   以后每次写作只需双击「启动.bat」
-echo   首次启动会提示输入 DeepSeek API Key
+echo   首次使用请在写作台「更多」中设置 DeepSeek API Key
 echo   按 Ctrl+Alt+H 查看全部快捷键
 echo ===================================
 echo.
